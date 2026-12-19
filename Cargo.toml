@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["sound_codec"]
+
+# Decoding and encoding are tens of times slower unoptimised.
+[profile.dev]
+opt-level = 2
