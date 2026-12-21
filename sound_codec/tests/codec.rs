@@ -220,6 +220,7 @@ fn loudness(sound: &Sound) -> (f64, f64) {
     let mut m = ebur128::EbuR128::new(pcm.len() as u32, 44_100, mode).unwrap();
     let planes: Vec<&[f32]> = pcm.iter().map(|c| c.as_slice()).collect();
     // R128 measures in 0.4 s blocks: a shorter sound is measured repeated, as convert measures it.
+    assert!(!pcm.is_empty() && !pcm[0].is_empty(), "the stored sound decodes to nothing");
     let mut fed = 0;
     while fed < 17_640 {
         m.add_frames_planar_f32(&planes).unwrap();
@@ -266,4 +267,6 @@ fn near_silence_is_stored_at_its_own_level() {
     // About -77 LUFS, just under the -70 LUFS floor; lifted, it would be about -57.
     let (lufs, _) = loudness(&convert(&tone_wav(0.0002, 3.0, None)).unwrap());
     assert!(lufs < -70.0, "near-silence was lifted to {lufs:.1} LUFS");
+    let kept = level(&pcm(&convert(&tone_wav(0.0002, 3.0, None)).unwrap())[0], 1000.0);
+    assert!((0.00014..0.00026).contains(&kept), "near-silence was not kept at its level: 1 kHz at {kept}, not 0.0002");
 }

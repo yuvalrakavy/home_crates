@@ -6,10 +6,11 @@ use crate::RATE;
 
 /// The loudness every converted sound is brought to: streaming services' level for music.
 pub const TARGET_LUFS: f64 = -14.0;
-/// A quiet recording is lifted by at most this, so its noise is not lifted with it.
+/// A quiet recording is lifted by at most this, which limits how far its background noise rises.
 pub const MAX_GAIN_DB: f64 = 20.0;
-/// The limiter's ceiling for a sample. Lower than the -1 dBTP promised, for the peaks between
-/// samples and the encoder's own overshoot.
+/// The limiter's ceiling for a sample. Lower than the -1 dBTP aimed at, for the peaks between
+/// samples and the encoder's own overshoot. It judges samples, not the true peak: sharp content near
+/// 11 kHz can still peak up to about 2 dB higher between samples (a limit, not guarded).
 const CEILING_DBFS: f32 = -2.0;
 /// The limiter starts turning down this many samples (5 ms) before a peak...
 const ATTACK: usize = 220;
