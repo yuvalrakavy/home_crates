@@ -219,7 +219,12 @@ fn loudness(sound: &Sound) -> (f64, f64) {
     let mode = ebur128::Mode::I | ebur128::Mode::TRUE_PEAK;
     let mut m = ebur128::EbuR128::new(pcm.len() as u32, 44_100, mode).unwrap();
     let planes: Vec<&[f32]> = pcm.iter().map(|c| c.as_slice()).collect();
-    m.add_frames_planar_f32(&planes).unwrap();
+    // R128 measures in 0.4 s blocks: a shorter sound is measured repeated, as convert measures it.
+    let mut fed = 0;
+    while fed < 17_640 {
+        m.add_frames_planar_f32(&planes).unwrap();
+        fed += pcm[0].len();
+    }
     let peak = (0..pcm.len()).map(|c| m.true_peak(c as u32).unwrap()).fold(0.0f64, f64::max);
     (m.loudness_global().unwrap(), 20.0 * peak.log10())
 }
@@ -230,6 +235,14 @@ fn a_quiet_and_a_loud_source_both_come_out_at_minus_14_lufs() {
         let (lufs, _) = loudness(&convert(&tone_wav(amplitude, 3.0, None)).unwrap());
         assert!((lufs + 14.0).abs() <= 1.0, "a tone at amplitude {amplitude} came out at {lufs:.1} LUFS, not -14");
     }
+}
+
+#[test]
+fn a_short_chime_is_levelled_like_a_long_sound() {
+    // 0.3 s, shorter than one R128 block.
+    let (lufs, peak) = loudness(&convert(&tone_wav(0.03, 0.3, None)).unwrap());
+    assert!((lufs + 14.0).abs() <= 1.5, "a 0.3 s tone came out at {lufs:.1} LUFS, not -14");
+    assert!(peak <= -1.0, "the true peak of a 0.3 s tone is {peak:.2} dBTP, above -1");
 }
 
 #[test]

@@ -28,15 +28,23 @@ pub fn level(channels: &mut [Vec<f32>]) {
     limit(channels, 10f32.powf(CEILING_DBFS / 20.0));
 }
 
-/// Integrated loudness in LUFS; `None` for a sound too short to measure (under 0.4 s) and for
-/// silence: EBU R128's own gate leaves out everything under -70 LUFS, so silence measures as nothing.
+/// R128 measures in 0.4 s blocks; a shorter sound is measured repeated to this length, so a short
+/// chime is levelled like a long one.
+const SHORTEST_MEASURED: usize = RATE as usize * 2 / 5;
+
+/// Integrated loudness in LUFS; `None` for silence: EBU R128's own gate leaves out everything under
+/// -70 LUFS, so silence measures as nothing.
 fn measure(channels: &[Vec<f32>]) -> Option<f64> {
     if channels.is_empty() || channels[0].is_empty() {
         return None;
     }
     let mut meter = ebur128::EbuR128::new(channels.len() as u32, RATE, ebur128::Mode::I).ok()?;
     let planes: Vec<&[f32]> = channels.iter().map(|c| c.as_slice()).collect();
-    meter.add_frames_planar_f32(&planes).ok()?;
+    let mut fed = 0;
+    while fed < SHORTEST_MEASURED.max(1) {
+        meter.add_frames_planar_f32(&planes).ok()?;
+        fed += channels[0].len();
+    }
     meter.loudness_global().ok().filter(|l| l.is_finite())
 }
 
