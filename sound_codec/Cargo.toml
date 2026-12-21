@@ -12,3 +12,4 @@ publish = false
 rusty_mp3 = "1.4"
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "mp3", "aac", "isomp4", "flac", "ogg", "vorbis"] }
 thiserror = "2"
+ebur128 = "0.1"

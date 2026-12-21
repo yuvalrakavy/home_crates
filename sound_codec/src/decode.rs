@@ -1,5 +1,6 @@
-//! Decodes a source piece by piece into the encoder, so a small file that declares hours, or
-//! unpacks to gigabytes, costs no more than the limit does.
+//! Decodes a source piece by piece, so a small file that declares hours, or unpacks to gigabytes,
+//! costs no more than the limit does. The decoded sound is held until the end, about 21 MB a minute
+//! of stereo, because its loudness is known only then (`level`).
 
 use crate::resample::{Filter, Resampler};
 use crate::{SoundError, MAX_SECONDS, RATE};
@@ -97,6 +98,8 @@ struct Output {
     encoder: Mp3Encoder,
     /// Source samples, one channel.
     taken: u64,
+    /// The decoded sound at 44.1 kHz, one vector a channel, waiting for its level.
+    held: Vec<Vec<f32>>,
     mp3: Vec<u8>,
 }
 
@@ -110,7 +113,8 @@ impl Output {
         let resamplers = mix.iter().map(|_| Resampler::new(filter.clone())).collect();
         let bitrate_kbps = if mix.len() == 1 { 96 } else { 160 };
         let encoder = Mp3Encoder::new(Mp3EncoderConfig { bitrate_kbps, vbr_quality: None });
-        Ok(Output { spec, mix, resamplers, encoder, taken: 0, mp3: Vec::new() })
+        let held = vec![Vec::new(); mix.len()];
+        Ok(Output { spec, mix, resamplers, encoder, taken: 0, held, mp3: Vec::new() })
     }
 
     fn push(&mut self, audio: AudioBufferRef) -> Result<(), SoundError> {
@@ -124,14 +128,13 @@ impl Output {
         let mut buffer = SampleBuffer::<f32>::new(audio.capacity() as u64, self.spec);
         buffer.copy_interleaved_ref(audio);
         let count = self.spec.channels.count();
-        let mut made = vec![Vec::new(); self.mix.len()];
         let mut mono = Vec::with_capacity(buffer.len() / count);
         for (channel, weights) in self.mix.iter().enumerate() {
             mono.clear();
             mono.extend(buffer.samples().chunks_exact(count).map(|s| s.iter().zip(weights).map(|(a, w)| a * w).sum::<f32>()));
-            self.resamplers[channel].push(&mono, &mut made[channel]);
+            self.resamplers[channel].push(&mono, &mut self.held[channel]);
         }
-        self.give(made)
+        Ok(())
     }
 
     fn give(&mut self, made: Vec<Vec<f32>>) -> Result<(), SoundError> {
@@ -152,11 +155,12 @@ impl Output {
     }
 
     fn finish(mut self) -> Result<Vec<u8>, SoundError> {
-        let mut made = vec![Vec::new(); self.mix.len()];
-        for (r, m) in self.resamplers.iter_mut().zip(&mut made) {
+        let mut held = std::mem::take(&mut self.held);
+        for (r, m) in self.resamplers.iter_mut().zip(&mut held) {
             r.finish(m);
         }
-        self.give(made)?;
+        crate::level::level(&mut held);
+        self.give(held)?;
         self.encoder.finish();
         self.give(vec![Vec::new(); self.mix.len()])?;
         Ok(self.mp3)

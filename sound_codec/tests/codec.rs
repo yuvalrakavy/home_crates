@@ -67,13 +67,14 @@ fn every_accepted_format_keeps_its_length_channels_and_content() {
         let sound = convert(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(sound.info.channels, channels, "{name}: channels");
         assert!((1500..=1700).contains(&sound.info.length_ms), "{name}: {} ms", sound.info.length_ms);
+        // The level itself is the loudness promise's (below); here, the tones are kept, at the same level.
         let pcm = pcm(&sound);
         let left = level(&pcm[0], 440.0);
-        assert!((0.36..0.44).contains(&left), "{name}: the 440 Hz tone is at {left}, not 0.4");
+        assert!(left > 0.1, "{name}: the 440 Hz tone is at {left}");
         if channels == 2 {
             let right = level(&pcm[1], 880.0);
-            assert!((0.36..0.44).contains(&right), "{name}: the 880 Hz tone is at {right}, not 0.4");
-            assert!(level(&pcm[0], 880.0) < 0.01, "{name}: the channels are mixed up");
+            assert!((right / left - 1.0).abs() < 0.1, "{name}: the tones were equal and are now {left} and {right}");
+            assert!(level(&pcm[0], 880.0) < 0.01 * left / 0.4, "{name}: the channels are mixed up");
         }
     }
 }
@@ -189,4 +190,67 @@ fn a_damaged_file_never_panics() {
             let _ = read(&bad);
         }
     }
+}
+
+// ---- Loudness: a converted sound is brought to one loudness (Store memo 2026-12-22).
+
+/// A 44.1 kHz mono WAV of `seconds` of a 1 kHz tone at `amplitude`, with an optional 0.5 ms burst at
+/// `burst` amplitude every half second: a peaky source, as speech is.
+fn tone_wav(amplitude: f32, seconds: f32, burst: Option<f32>) -> Vec<u8> {
+    let n = (44_100.0 * seconds) as usize;
+    let mut w = wav(44_100, 1, n);
+    for i in 0..n {
+        let t = i as f32 / 44_100.0;
+        let mut s = amplitude * (2.0 * std::f32::consts::PI * 1000.0 * t).sin();
+        if let Some(b) = burst {
+            if i % 22_050 < 22 {
+                s = b * (2.0 * std::f32::consts::PI * 3000.0 * t).sin();
+            }
+        }
+        let v = (s * 32767.0).round() as i16;
+        w[44 + i * 2..46 + i * 2].copy_from_slice(&v.to_le_bytes());
+    }
+    w
+}
+
+/// Integrated loudness (LUFS) and true peak (dBTP) of a stored sound, read by another decoder.
+fn loudness(sound: &Sound) -> (f64, f64) {
+    let pcm = pcm(sound);
+    let mode = ebur128::Mode::I | ebur128::Mode::TRUE_PEAK;
+    let mut m = ebur128::EbuR128::new(pcm.len() as u32, 44_100, mode).unwrap();
+    let planes: Vec<&[f32]> = pcm.iter().map(|c| c.as_slice()).collect();
+    m.add_frames_planar_f32(&planes).unwrap();
+    let peak = (0..pcm.len()).map(|c| m.true_peak(c as u32).unwrap()).fold(0.0f64, f64::max);
+    (m.loudness_global().unwrap(), 20.0 * peak.log10())
+}
+
+#[test]
+fn a_quiet_and_a_loud_source_both_come_out_at_minus_14_lufs() {
+    for amplitude in [0.03f32, 0.5] {
+        let (lufs, _) = loudness(&convert(&tone_wav(amplitude, 3.0, None)).unwrap());
+        assert!((lufs + 14.0).abs() <= 1.0, "a tone at amplitude {amplitude} came out at {lufs:.1} LUFS, not -14");
+    }
+}
+
+#[test]
+fn peaks_stay_at_or_below_minus_1_dbtp() {
+    // A quiet body with loud bursts: the gain that brings the body to -14 LUFS would push the bursts past full scale.
+    // The bursts hold under a tenth of the energy, so the body decides the gain, as in speech.
+    let (lufs, peak) = loudness(&convert(&tone_wav(0.1, 3.0, Some(0.95))).unwrap());
+    assert!(peak <= -1.0, "the true peak is {peak:.2} dBTP, above -1");
+    assert!(lufs > -16.0, "limiting the bursts took the body down to {lufs:.1} LUFS");
+}
+
+#[test]
+fn a_quiet_source_is_lifted_by_at_most_20_db() {
+    // A 1 kHz tone at 0.001 is about -63 LUFS; 20 dB more is about -43.
+    let (lufs, _) = loudness(&convert(&tone_wav(0.001, 3.0, None)).unwrap());
+    assert!((lufs + 43.0).abs() <= 1.5, "a -63 LUFS source came out at {lufs:.1} LUFS, not about -43");
+}
+
+#[test]
+fn near_silence_is_stored_at_its_own_level() {
+    // About -77 LUFS, just under the -70 LUFS floor; lifted, it would be about -57.
+    let (lufs, _) = loudness(&convert(&tone_wav(0.0002, 3.0, None)).unwrap());
+    assert!(lufs < -70.0, "near-silence was lifted to {lufs:.1} LUFS");
 }

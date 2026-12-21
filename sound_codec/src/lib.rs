@@ -6,9 +6,13 @@
 //! and no Xing/Info tag.
 //!
 //! Converting a stored sound again returns the same bytes.
+//!
+//! A sound that is converted, not passed through, is brought to one loudness: -14 LUFS, true peak at
+//! most -1 dBTP, lifted by at most 20 dB; silence and a sound under 0.4 s keep their level.
 
 mod decode;
 mod frames;
+mod level;
 mod resample;
 
 /// The largest source [`convert`] takes.
